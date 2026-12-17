@@ -4,7 +4,7 @@ import { SFTP } from './sftp'
 import { Channel, NewChannel } from './channel'
 import { ClientEventInterface } from './events'
 
-import russh, { SshKeyPair, KeyboardInteractiveAuthenticationPrompt, SshClient, SshChannel, SshPublicKey, SshTransport, HashAlgorithm } from './native'
+import russh, { SshKeyPair, SshSkKey, SkSignRequest, SkAssertion, KeyboardInteractiveAuthenticationPrompt, SshClient, SshChannel, SshPublicKey, SshTransport, HashAlgorithm } from './native'
 import { AgentConnectionSpec, makeRusshAgentConnection } from './agent'
 
 export class KeyPair {
@@ -18,6 +18,47 @@ export class KeyPair {
         return new KeyPair(await russh.parseKey(data, passphrase))
     }
 }
+
+/**
+ * A FIDO/U2F security key stub (`sk-ssh-ed25519@openssh.com` /
+ * `sk-ecdsa-sha2-nistp256@openssh.com`), as written by `ssh-keygen -t ed25519-sk`
+ * or `ssh-keygen -K`. It contains no private key: the authenticator holds it.
+ */
+export class SecurityKey {
+    private constructor(protected inner: SshSkKey) { }
+
+    get algorithm (): string {
+        return this.inner.algorithm()
+    }
+
+    get publicKey (): SshPublicKey {
+        return this.inner.publicKey()
+    }
+
+    /** FIDO relying party id, normally `ssh:` */
+    get application (): string {
+        return this.inner.application()
+    }
+
+    /** Key flags from the stub (0x04 = verify-required, 0x20 = resident) */
+    get flags (): number {
+        return this.inner.flags()
+    }
+
+    get keyHandle (): Uint8Array {
+        return this.inner.keyHandle()
+    }
+
+    /**
+     * Throws `SkKey(NotSecurityKey(..))` for other key types,
+     * `SkKey(PassphraseRequired)` for an encrypted stub without passphrase.
+     */
+    static async parse (data: string, passphrase?: string): Promise<SecurityKey> {
+        return new SecurityKey(await russh.parseSkKey(data, passphrase))
+    }
+}
+
+export type SecurityKeySignCallback = (request: SkSignRequest) => Promise<SkAssertion>
 
 export interface X11ChannelOpenEvent {
     readonly channel: NewChannel
@@ -138,6 +179,29 @@ export class SSHClient extends Destructible {
     async authenticateWithKeyPair(username: string, keyPair: KeyPair, hashAlgorithm: 'sha1' | 'sha256' | 'sha512' | null): Promise<AuthenticatedSSHClient | AuthFailure> {
         this.assertNotDestructed()
         const result = await this.client.authenticatePublickey(username, keyPair['inner'], this._hashAlg(hashAlgorithm))
+        if (result.success) {
+            return this.intoAuthenticated()
+        }
+        return result
+    }
+
+    /**
+     * Authenticate with a FIDO/U2F security key, without an SSH agent.
+     * `sign` receives what the authenticator must sign (rpId = `request.application`,
+     * clientDataHash = `request.clientDataHash`, allow list = `request.keyHandle`)
+     * and returns the assertion. Rejecting abandons this attempt; the client stays usable.
+     */
+    async authenticateWithSecurityKey(
+        username: string,
+        key: SecurityKey,
+        sign: SecurityKeySignCallback,
+    ): Promise<AuthenticatedSSHClient | AuthFailure> {
+        this.assertNotDestructed()
+        const result = await this.client.authenticatePublickeyWithSigner(
+            username,
+            key['inner'],
+            (_, request) => sign(request),
+        )
         if (result.success) {
             return this.intoAuthenticated()
         }
@@ -316,6 +380,8 @@ export {
     isPageantRunning,
     HashAlgorithm,
     parsePublicKey,
+    SkSignRequest,
+    SkAssertion,
 } from './native'
 export {
     SFTP, SFTPDirectoryEntry, SFTPMetadata,

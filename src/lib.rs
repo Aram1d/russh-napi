@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use channel::NewSshChannel;
-use key::{SshKeyPair, SshPublicKey};
+use key::{SshKeyPair, SshPublicKey, SshSkKey};
 use log::debug;
 use napi::bindgen_prelude::{Promise, Uint8Array};
 use napi::module_init;
@@ -14,7 +14,12 @@ use napi_derive::napi;
 use russh::client::{AuthResult, DisconnectReason};
 use russh::keys::agent::AgentIdentity;
 use russh::keys::key::PrivateKeyWithHashAlg;
+use russh::keys::sk::{
+    SecurityKeyDevice, SkAssertion as RusshSkAssertion, SkSignRequest as RusshSkSignRequest,
+    SkSigner,
+};
 use russh::{ChannelId, MethodSet};
+use thiserror::Error;
 use tokio::sync::Mutex;
 
 use error::WrappedError;
@@ -29,6 +34,7 @@ mod transport;
 pub use agent::*;
 pub use key::is_pageant_running;
 pub use key::parse_key;
+pub use key::parse_sk_key;
 pub use key::HashAlgorithm;
 use transport::SshTransport;
 
@@ -335,6 +341,72 @@ impl From<AuthResult> for SshAuthResult {
     }
 }
 
+/// What the authenticator is asked to sign for a `sk-*` key.
+#[napi(object)]
+pub struct SkSignRequest {
+    /// `sk-ssh-ed25519@openssh.com` or `sk-ecdsa-sha2-nistp256@openssh.com`
+    pub algorithm: String,
+    /// FIDO relying party id, normally `ssh:`
+    pub application: String,
+    /// Key flags from the stub (0x04 = verify-required)
+    pub flags: u32,
+    /// Key handle / credential id
+    pub key_handle: Uint8Array,
+    /// The raw SSH userauth data
+    pub data: Uint8Array,
+    /// SHA-256(data), the FIDO clientDataHash
+    pub client_data_hash: Uint8Array,
+}
+
+/// The authenticator's answer.
+#[napi(object)]
+pub struct SkAssertion {
+    /// Ed25519: raw 64 bytes. ECDSA: ASN.1 DER ECDSA-Sig-Value.
+    pub signature: Uint8Array,
+    /// Flags byte of the authenticator data (UP 0x01, UV 0x04)
+    pub auth_flags: u32,
+    /// Signature counter of the authenticator data
+    pub counter: u32,
+}
+
+#[derive(Debug, Error)]
+#[error("{0}")]
+struct JsSkDeviceError(String);
+
+/// A `SecurityKeyDevice` that delegates signing to a JS callback.
+struct JsSkDevice {
+    callback: ThreadsafeFunction<SkSignRequest, Promise<SkAssertion>>,
+}
+
+impl SecurityKeyDevice for JsSkDevice {
+    type Error = JsSkDeviceError;
+
+    async fn sign(&mut self, req: RusshSkSignRequest) -> Result<RusshSkAssertion, Self::Error> {
+        let js_err = |e: napi::Error| JsSkDeviceError(e.reason.clone());
+        let assertion = self
+            .callback
+            .call_async(Ok(SkSignRequest {
+                algorithm: req.algorithm.to_string(),
+                application: req.application,
+                flags: req.flags as u32,
+                key_handle: req.key_handle.into(),
+                data: req.data.into(),
+                client_data_hash: req.client_data_hash.to_vec().into(),
+            }))
+            .await
+            .map_err(js_err)?
+            .await
+            .map_err(js_err)?;
+
+        Ok(RusshSkAssertion {
+            signature: assertion.signature.to_vec(),
+            auth_flags: u8::try_from(assertion.auth_flags)
+                .map_err(|_| JsSkDeviceError("authFlags must fit in a byte".into()))?,
+            counter: assertion.counter,
+        })
+    }
+}
+
 #[napi]
 pub struct SshClient {
     handle: Arc<Mutex<russh::client::Handle<SSHClientHandler>>>,
@@ -484,6 +556,32 @@ impl SshClient {
         }
 
         Ok(last_auth_result.into())
+    }
+
+    /// Authenticates with a FIDO/U2F `sk-*` key, without an SSH agent.
+    /// `sign_callback(err, request)` must return the authenticator's assertion.
+    #[napi]
+    pub async fn authenticate_publickey_with_signer(
+        &self,
+        username: String,
+        key: &SshSkKey,
+        sign_callback: ThreadsafeFunction<SkSignRequest, Promise<SkAssertion>>,
+    ) -> napi::Result<SshAuthResult> {
+        let info = key.info.clone();
+        let public_key = info.public_key.clone();
+        let mut signer = SkSigner::new(
+            info,
+            JsSkDevice {
+                callback: sign_callback,
+            },
+        );
+
+        let mut handle = self.handle.lock().await;
+        handle
+            .authenticate_publickey_with(&username, public_key, None, &mut signer)
+            .await
+            .map(Into::into)
+            .map_err(|e| napi::Error::new(napi::Status::GenericFailure, e.to_string()))
     }
 
     #[napi]

@@ -1,6 +1,7 @@
 use crate::error::WrappedError;
 use napi::bindgen_prelude::Uint8Array;
 use napi_derive::napi;
+use russh::keys::sk::SkKeyInfo;
 use russh::keys::{HashAlg, PublicKeyBase64};
 
 #[napi]
@@ -98,4 +99,56 @@ impl SshPublicKey {
     pub fn inner(&self) -> &russh::keys::PublicKey {
         &self.inner
     }
+}
+
+/// A FIDO/U2F security key stub (`sk-ssh-ed25519@openssh.com` or
+/// `sk-ecdsa-sha2-nistp256@openssh.com`), as written by `ssh-keygen -t ed25519-sk`
+/// or `ssh-keygen -K`. It holds no private key material: only what is needed to
+/// ask the authenticator to sign.
+#[napi]
+#[derive(Clone)]
+pub struct SshSkKey {
+    pub(crate) info: SkKeyInfo,
+}
+
+#[napi]
+impl SshSkKey {
+    #[napi]
+    pub fn public_key(&self) -> SshPublicKey {
+        self.info.public_key.clone().into()
+    }
+
+    #[napi]
+    pub fn algorithm(&self) -> String {
+        self.info.public_key.algorithm().to_string()
+    }
+
+    /// The FIDO application (relying party id), normally `ssh:`.
+    #[napi]
+    pub fn application(&self) -> String {
+        self.info.application.clone()
+    }
+
+    /// Key flags from the stub (e.g. 0x04 = verify-required, 0x20 = resident).
+    #[napi]
+    pub fn flags(&self) -> u32 {
+        self.info.flags as u32
+    }
+
+    /// The key handle / credential id.
+    #[napi]
+    pub fn key_handle(&self) -> Uint8Array {
+        self.info.key_handle.clone().into()
+    }
+}
+
+/// Parses an OpenSSH private key file holding a `sk-*` key.
+///
+/// Errors have a stable shape, like `parseKey`: `SkKey(NotSecurityKey(..))`,
+/// `SkKey(PassphraseRequired)` or `SkKey(Key(..))` (for example a wrong passphrase).
+#[napi]
+pub fn parse_sk_key(data: String, password: Option<String>) -> napi::Result<SshSkKey> {
+    SkKeyInfo::from_openssh(&data, password.as_deref().map(str::as_bytes))
+        .map(|info| SshSkKey { info })
+        .map_err(|e| napi::Error::new(napi::Status::GenericFailure, format!("SkKey({e:?})")))
 }
