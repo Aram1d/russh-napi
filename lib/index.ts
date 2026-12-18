@@ -60,6 +60,33 @@ export class SecurityKey {
 
 export type SecurityKeySignCallback = (request: SkSignRequest) => Promise<SkAssertion>
 
+export interface SecurityKeyAuthOptions {
+    /**
+     * How long `sign` may take, in milliseconds. Past that the attempt is abandoned and
+     * `authenticateWithSecurityKey` rejects with `SkAuth(Timeout)`.
+     * No limit by default, as `sign` usually waits for the user (touch, PIN).
+     */
+    signTimeoutMs?: number
+    /**
+     * Aborting abandons the attempt if `sign` is pending or about to be called:
+     * `authenticateWithSecurityKey` then rejects with `signal.reason`.
+     * `sign` itself is not interrupted, it has to watch the signal too for that.
+     */
+    signal?: AbortSignal
+}
+
+/** `promise`, or a rejection with `signal.reason` as soon as `signal` is aborted. */
+function abortable<T> (promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+    if (!signal) {
+        return promise
+    }
+    return new Promise<T>((resolve, reject) => {
+        const onAbort = () => reject(signal.reason)
+        signal.addEventListener('abort', onAbort, { once: true })
+        promise.then(resolve, reject).then(() => signal.removeEventListener('abort', onAbort))
+    })
+}
+
 export interface X11ChannelOpenEvent {
     readonly channel: NewChannel
     readonly clientAddress: string
@@ -189,19 +216,55 @@ export class SSHClient extends Destructible {
      * Authenticate with a FIDO/U2F security key, without an SSH agent.
      * `sign` receives what the authenticator must sign (rpId = `request.application`,
      * clientDataHash = `request.clientDataHash`, allow list = `request.keyHandle`)
-     * and returns the assertion. Rejecting abandons this attempt; the client stays usable.
+     * and returns the assertion.
+     *
+     * Whatever `sign` throws or rejects with is rethrown here unchanged (the same object).
+     * Other failures reject with an `Error` whose message is `SkAuth(<kind>): <details>`:
+     * `Timeout` and `Cancelled` (see below), `InvalidAssertion` (`authFlags` or `counter`
+     * is not an integer in range), `AuthFlagsMissing`, `InvalidSignature` and
+     * `VerificationFailed` (the assertion is checked before it is sent), and `Disconnected`.
+     * In all these cases the attempt is abandoned and the client stays usable.
+     *
+     * `sign` is waited for until it settles, `options.signal` is aborted,
+     * `options.signTimeoutMs` has elapsed, or `disconnect()` is called (`SkAuth(Cancelled)`).
      */
     async authenticateWithSecurityKey(
         username: string,
         key: SecurityKey,
         sign: SecurityKeySignCallback,
+        options?: SecurityKeyAuthOptions,
     ): Promise<AuthenticatedSSHClient | AuthFailure> {
         this.assertNotDestructed()
-        const result = await this.client.authenticatePublickeyWithSigner(
-            username,
-            key['inner'],
-            (_, request) => sign(request),
-        )
+        const signal = options?.signal
+        // What `sign` failed with. It is kept on this side and rethrown as it is, instead
+        // of going through the native code, which could only give back a copy of it.
+        let failure: { error: unknown } | undefined
+        const callback = async (error: Error | null, request: SkSignRequest): Promise<SkAssertion | null> => {
+            try {
+                if (error) {
+                    throw error
+                }
+                if (signal?.aborted) {
+                    throw signal.reason
+                }
+                // In the `try`, as `sign` may also throw before it returns a promise
+                return await abortable(sign(request), signal)
+            } catch (e) {
+                failure ??= { error: e }
+                return null
+            }
+        }
+        let result
+        try {
+            result = await this.client.authenticatePublickeyWithSigner(
+                username,
+                key['inner'],
+                callback,
+                options?.signTimeoutMs,
+            )
+        } catch (e) {
+            throw failure ? failure.error : e
+        }
         if (result.success) {
             return this.intoAuthenticated()
         }

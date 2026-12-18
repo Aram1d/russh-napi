@@ -1,6 +1,7 @@
 {
   "name": "russh",
-  "version": "0.1.38+0.63.3",
+  "version": "0.1.39+0.66.1-sk-signer",
+  "private": true,
   "main": "lib/index.js",
   "license": "Apache-2.0",
   "dependencies": {
@@ -20,7 +21,8 @@
     "build:debug": "napi build --dts lib/native.d.ts --platform",
     "local": "npm run build && tsc",
     "local:debug": "npm run build:debug && tsc",
-    "prepublishOnly": "tsc"
+    "prepublishOnly": "node scripts/refuse-git-dependency-publish.js && tsc",
+    "test": "node --expose-gc test/sk-e2e.mjs"
   },
   "peerDependencies": {
     "rxjs": "^7"

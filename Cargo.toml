@@ -14,10 +14,17 @@ log = "0.4"
 napi = { version = "=3.0.0-alpha.24", features = ["async"] }
 napi-derive = "=3.0.0-alpha.24"
 tokio = { version = "1.17.0", features = ["macros", "process"] }
-# Local russh clone with the client-side sk-* (FIDO) signer (feat/sk-signer).
+# russh 0.66.1 plus the client-side sk-* (FIDO) signer, which is not in a
+# release yet: branch feat/sk-signer of the fork, pinned to a commit so that
+# every build gets the same source. A published package would ship that
+# unreleased fork, so this package stays private until both git dependencies
+# below are crates.io versions. Go back to a crates.io version once a
+# release has the signer.
 # Algorithms are listed explicitly because `default-features = false` is needed
-# to select the `ring` backend instead of `aws-lc-rs`.
-russh = { path = "../russh/russh", default-features = false, features = [
+# to select the `ring` backend instead of `aws-lc-rs`: these are russh's
+# defaults, plus `key-dsa`. russh 0.63 always had `ssh-dss`, 0.66 only with
+# that feature, and dropping it would break connections that worked before.
+russh = { git = "https://github.com/Aram1d/russh", rev = "fbcacc080f58ac6fc6c6676fe5fb3e495161066a", default-features = false, features = [
     "ring",
     "flate2",
     "cipher-aes-cbc",
@@ -27,13 +34,15 @@ russh = { path = "../russh/russh", default-features = false, features = [
     "kex-ecdh",
     "kex-mlkem",
     "kex-mlkem-nistp",
+    "key-dsa",
     "key-ecdsa",
     "key-mldsa",
     "key-rsa",
     "key-encryption",
     "hash-sha1",
 ] }
-pageant = { version = "0.2.3" }
+# From the same commit as russh, which depends on it: one copy gets linked.
+pageant = { git = "https://github.com/Aram1d/russh", rev = "fbcacc080f58ac6fc6c6676fe5fb3e495161066a" }
 futures = "0.3"
 thiserror = "2.0"
 delegate = "0.13"

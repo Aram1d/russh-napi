@@ -535,6 +535,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "dsa"
+version = "0.7.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5c8573b60d07b5b5cecadc1f978c9b71d5504151e703cbb0439ee4ad301338f3"
+dependencies = [
+ "crypto-bigint",
+ "crypto-common",
+ "crypto-primes",
+ "der",
+ "digest",
+ "rfc6979",
+ "sha2",
+ "signature",
+ "zeroize",
+]
+
+[[package]]
 name = "ecdsa"
 version = "0.17.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1269,27 +1286,8 @@ dependencies = [
 
 [[package]]
 name = "pageant"
-version = "0.2.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6d8eab09a361a4afe0b1668be978cd97e4f052e927a92b0b608cf902965d49ce"
-dependencies = [
- "base16ct 1.0.0",
- "byteorder",
- "bytes",
- "delegate",
- "futures",
- "log",
- "rand",
- "sha2",
- "thiserror 2.0.20",
- "tokio",
- "windows",
- "windows-strings",
-]
-
-[[package]]
-name = "pageant"
 version = "0.2.5"
+source = "git+https://github.com/Aram1d/russh?rev=fbcacc080f58ac6fc6c6676fe5fb3e495161066a#fbcacc080f58ac6fc6c6676fe5fb3e495161066a"
 dependencies = [
  "base16ct 1.0.0",
  "byteorder",
@@ -1594,6 +1592,7 @@ dependencies = [
 [[package]]
 name = "russh"
 version = "0.66.1"
+source = "git+https://github.com/Aram1d/russh?rev=fbcacc080f58ac6fc6c6676fe5fb3e495161066a#fbcacc080f58ac6fc6c6676fe5fb3e495161066a"
 dependencies = [
  "aes",
  "bitflags",
@@ -1629,7 +1628,7 @@ dependencies = [
  "p256",
  "p384",
  "p521",
- "pageant 0.2.5",
+ "pageant",
  "pbkdf2",
  "pkcs1",
  "pkcs5",
@@ -1662,6 +1661,7 @@ dependencies = [
 [[package]]
 name = "russh-cryptovec"
 version = "0.66.0"
+source = "git+https://github.com/Aram1d/russh?rev=fbcacc080f58ac6fc6c6676fe5fb3e495161066a#fbcacc080f58ac6fc6c6676fe5fb3e495161066a"
 dependencies = [
  "log",
  "nix",
@@ -1681,7 +1681,7 @@ dependencies = [
  "napi",
  "napi-build",
  "napi-derive",
- "pageant 0.2.3",
+ "pageant",
  "russh",
  "russh-sftp",
  "thiserror 2.0.20",
@@ -1712,6 +1712,7 @@ dependencies = [
 [[package]]
 name = "russh-util"
 version = "0.66.0"
+source = "git+https://github.com/Aram1d/russh?rev=fbcacc080f58ac6fc6c6676fe5fb3e495161066a#fbcacc080f58ac6fc6c6676fe5fb3e495161066a"
 dependencies = [
  "tokio",
  "wasm-bindgen",
@@ -2015,6 +2016,7 @@ dependencies = [
  "argon2",
  "bcrypt-pbkdf",
  "ctutils",
+ "dsa",
  "ed25519-dalek",
  "hex",
  "hmac",

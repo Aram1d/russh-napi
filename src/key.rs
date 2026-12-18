@@ -126,7 +126,8 @@ impl SshSkKey {
     /// The FIDO application (relying party id), normally `ssh:`.
     #[napi]
     pub fn application(&self) -> String {
-        self.info.application.clone()
+        // Never missing: `parse_sk_key` only gives `sk-*` keys, which all have one
+        self.info.application().unwrap_or_default().to_owned()
     }
 
     /// Key flags from the stub (e.g. 0x04 = verify-required, 0x20 = resident).
@@ -138,7 +139,7 @@ impl SshSkKey {
     /// The key handle / credential id.
     #[napi]
     pub fn key_handle(&self) -> Uint8Array {
-        self.info.key_handle.clone().into()
+        self.info.key_handle.as_bytes().to_vec().into()
     }
 }
 
